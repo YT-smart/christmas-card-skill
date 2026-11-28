@@ -76,11 +76,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
   background:rgba(20,8,4,.75);border:1px solid rgba(241,217,138,.4);color:#f8e7b9;font-size:13.5px;max-width:86vw;text-align:center;opacity:0;transition:opacity .4s;pointer-events:none}
 #toast.show{opacity:1}
 /* 装扮面板 */
-#dressBtn{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:12;padding:11px 18px;border-radius:999px;
+#dressBtn{position:fixed;right:14px;top:calc(16px + env(safe-area-inset-top));z-index:12;padding:11px 18px;border-radius:999px;
   background:rgba(20,8,4,.55);border:1px solid rgba(241,217,138,.45);color:#f8e7b9;font-size:14px;letter-spacing:.12em;
   backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 6px 20px rgba(0,0,0,.35);transition:opacity .5s}
 #dressBtn:hover{background:rgba(60,25,10,.65)}
-#gestBtn{position:fixed;right:112px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:12;padding:11px 16px;border-radius:999px;
+#gestBtn{position:fixed;right:112px;top:calc(16px + env(safe-area-inset-top));z-index:12;padding:11px 16px;border-radius:999px;
   background:rgba(20,8,4,.55);border:1px solid rgba(241,217,138,.45);color:#f8e7b9;font-size:14px;letter-spacing:.08em;
   backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 6px 20px rgba(0,0,0,.35)}
 #gestBtn:hover{background:rgba(60,25,10,.65)}
@@ -122,7 +122,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .gBtns{display:flex;gap:10px;justify-content:center}
 .gBtns button{padding:9px 22px;border-radius:999px;border:1px solid rgba(241,217,138,.45);color:#f8e7b9}
 #gStart{background:#c9952f;color:#2a1208;border-color:#c9952f;font-weight:600}
-#dressPanel{position:fixed;right:14px;bottom:calc(66px + env(safe-area-inset-bottom));z-index:12;width:268px;max-width:calc(100vw - 28px);padding:16px;border-radius:16px;
+#dressPanel{position:fixed;right:14px;top:calc(66px + env(safe-area-inset-top));z-index:12;width:268px;max-width:calc(100vw - 28px);max-height:calc(100vh - 96px);overflow-y:auto;padding:16px;border-radius:16px;
   background:rgba(24,12,8,.78);border:1px solid rgba(241,217,138,.3);color:#f8e7b9;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   box-shadow:0 18px 50px rgba(0,0,0,.45);opacity:0;transform:translateY(10px);pointer-events:none;transition:opacity .3s,transform .3s}
 #dressPanel.show{opacity:1;transform:none;pointer-events:auto}
@@ -380,10 +380,20 @@ async function loadCard() {
 }
 function loadImage(src) {
   return new Promise(res => {
-    const im = new Image(); let done = false;
-    const fin = v => { if (!done) { done = true; res(v); } };
-    im.decoding = 'async'; im.onload = () => fin(im); im.onerror = () => fin(null);
-    setTimeout(() => fin(null), 20000); im.src = src;
+    let done = false, timer = 0;
+    const fin = v => { if (!done) { done = true; clearTimeout(timer); res(v); } };
+    // 先用 CORS 方式加载：图片被发布平台转到别的域名时，才不会污染 canvas、也不会因为跨域而不能当 WebGL 纹理（否则照片显示成黑的）
+    // 宿主不支持 CORS 时退回普通加载，至少不整张图都加载不出来
+    const tryOnce = useCors => {
+      const im = new Image();
+      if (useCors) im.crossOrigin = 'anonymous';
+      im.decoding = 'async';
+      im.onload = () => fin(im);
+      im.onerror = () => { if (useCors) tryOnce(false); else fin(null); };
+      im.src = src;
+    };
+    timer = setTimeout(() => fin(null), 20000);
+    tryOnce(true);
   });
 }
 // 照片性能：挂在树上、飘在光球里的只用小图（居中裁成正方形，拍立得本来就只显示中间这一块）；原图只在点开看大图时才加载
@@ -2693,17 +2703,24 @@ function alAutoFit() {
   AL.x = (im.naturalWidth / 2 - fcx) * AL.base * AL.s; AL.y = (im.naturalHeight / 2 - fcy) * AL.base * AL.s + AL.H * .01;
 }
 function openAlign(file) {   // file 可以是上传的文件，也可以是树上照片的地址
-  const url = typeof file === 'string' ? file : URL.createObjectURL(file), im = new Image();
-  im.onload = () => {
-    AL.img = im; AL.head = false; $('#alHead').setAttribute('aria-pressed', 'false');
-    AL.H = Math.min(innerHeight * .56, 460); AL.W = AL.H * TEMPLATE.aspect;
-    if (AL.W > innerWidth * .86) { AL.W = innerWidth * .86; AL.H = AL.W / TEMPLATE.aspect; }
-    $('#stage').style.width = AL.W + 'px'; $('#stage').style.height = AL.H + 'px';
-    AL.base = AL.H / im.naturalHeight; $('#alImg').src = url;
-    alDrawTemplate(); alAutoFit(); alApply();
-    $('#align').classList.add('show');
+  const url = typeof file === 'string' ? file : URL.createObjectURL(file);
+  const load = useCors => {
+    const im = new Image();
+    // 树上的照片走 CORS 加载：发布后图片被转到别的域名时，画到对齐画布上才不会污染 canvas（否则读像素会抛错，点了没反应）
+    if (typeof file === 'string' && useCors) im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      AL.img = im; AL.head = false; $('#alHead').setAttribute('aria-pressed', 'false');
+      AL.H = Math.min(innerHeight * .56, 460); AL.W = AL.H * TEMPLATE.aspect;
+      if (AL.W > innerWidth * .86) { AL.W = innerWidth * .86; AL.H = AL.W / TEMPLATE.aspect; }
+      $('#stage').style.width = AL.W + 'px'; $('#stage').style.height = AL.H + 'px';
+      AL.base = AL.H / im.naturalHeight; $('#alImg').src = url;
+      alDrawTemplate(); alAutoFit(); alApply();
+      $('#align').classList.add('show');
+    };
+    im.onerror = () => { if (typeof file === 'string' && useCors) load(false); else toast('这张图片打不开，换一张试试'); };
+    im.src = url;
   };
-  im.onerror = () => toast('这张图片打不开，换一张试试'); im.src = url;
+  load(true);
 }
 function setupAlign() {
   const st = $('#stage');

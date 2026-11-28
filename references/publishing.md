@@ -74,6 +74,21 @@ python3 $S/scripts/build_share.py --project ~/圣诞贺卡 --budget-mb <按平�
    - 不要只靠链接的域名去猜谁能看，先如实告诉用户“可能只有你自己能打开”，请他用别的账号或无痕窗口试一下。
 4. 超过 50MB 又不想缩小范围时，改用 C（EdgeOne）。
 
+### A.4 豆包/妙搭链路的两个坑（发布前必看）
+
+这条链路会把资源转到自己的 CDN，有两件事必须处理：
+
+1. **间接引用的 JS 会 403，3D 起不来**。平台把「由 index.html 间接 import 的」JS（`Pass.js`、`ShaderPass.js`、`MaskPass.js`、`CopyShader.js`、`OutputShader.js`、`LuminosityHighPassShader.js`）重写到 `lf-miaoda-compiled-static.feishucdn.com`，而这些文件在 CDN 上 `403 AccessDenied`，页面永远停在「正在准备贺卡…」。
+   发布副本生成后、上传前先打包一次：
+   ```bash
+   python3 $S/scripts/bundle_vendor.py --project ~/圣诞贺卡/share
+   ```
+   输出 `BUNDLE` 就说明 three.js 和 addon 已经收成一个 `vendor/bundle.js`，index.html 只引用它；输出 `SKIP` 表示之前打过。
+2. **图片会被 302 转到别的域名**（`.../app_xxx/N/photos/…`）。跨域图片不能直接当 WebGL 纹理，照片会变黑；画到对齐画布上再读像素还会抛安全错误，表现为「点照片做吉祥物没反应」。网页里的 `loadImage()` / `openAlign()` 已经按 CORS 方式加载（`crossOrigin='anonymous'`，失败再退回普通加载），所以**不用额外处理**；但如果以后改了加载图片的代码，记得保留这一步。
+
+判断办法：发布后如果又停在「正在准备贺卡…」，打开开发者工具看 Network，凡是 `lf-miaoda-compiled-static` 下的 JS 返回 403，就重新跑一遍上面的打包命令再发布。
+
+
 ## B. 其他宿主自带的发布功能
 
 例如 Claude 的 Artifact 发布（链接默认只有自己能看，由用户决定分享给谁）。
