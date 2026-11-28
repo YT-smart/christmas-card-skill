@@ -1,0 +1,16 @@
+# 系统 / Python
+.DS_Store
+__pycache__/
+*.pyc
+
+# 打包产物
+*.zip
+*.skill
+
+# 个人数据：不要把自己的贺卡、照片、发布记录传上来
+/share/
+/share-edgeone/
+card.json
+card.backup.json
+publish.json
+.edgeone/
