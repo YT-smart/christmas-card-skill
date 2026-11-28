@@ -269,7 +269,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 <div id="align" class="overlay" role="dialog" aria-modal="true" aria-label="对齐吉祥物">
   <p id="alTitle">把人物对准虚线轮廓</p>
   <div id="stage"><img id="alImg" alt=""><canvas id="alFill"></canvas><canvas id="alTpl"></canvas></div>
-  <p id="alTip">拖动图片移动，双指或滚轮缩放<br>头放进圆圈，张开的双臂对准两边的手臂，脚踩在最下面<br>只有头像也行：没照到的身体、手脚会自动补上</p>
+  <p id="alTip">拖动图片移动，双指或滚轮缩放<br>头放进圆圈，张开的双臂对准两边的手臂，脚踩在最下面<br>照片盖不全也行：没盖到的身体、手脚会自动补成白色</p>
   <button id="alHead" type="button" aria-pressed="false">🙂 只有头像：放进圆圈</button>
   <div class="alRow"><label>缩放</label><input type="range" id="alScale" min="0.2" max="3" step="0.01"></div>
   <div class="alRow"><label>旋转</label><input type="range" id="alRot" min="-30" max="30" step="0.5"></div>
@@ -2631,57 +2631,39 @@ function alCompose(W, H) {
   if (AL.head) { x.beginPath(); x.ellipse(.5 * W, .29 * H, .3 * W * 1.03, .255 * H * 1.03, 0, 0, Math.PI * 2); x.clip(); }
   x.translate(W / 2 + AL.x * k, H / 2 + AL.y * k); x.rotate(AL.r * Math.PI / 180); x.scale(AL.s * AL.base * k, AL.s * AL.base * k);
   x.drawImage(AL.img, -AL.img.naturalWidth / 2, -AL.img.naturalHeight / 2); x.restore();
-  if (AL.head) {   // 圆圈里面整块都算头（像圆形头像）：白胡子、白背景压暗一点点，抠图时不会被当成背景挖掉、把头和身体断开
-    const im = x.getImageData(0, 0, W, H), d = im.data, rx = .3 * W * 1.03, ry = .255 * H * 1.03;
-    for (let v = Math.max(0, Math.floor(.29 * H - ry)); v < Math.min(H, .29 * H + ry); v++) for (let u = 0; u < W; u++) {
-      const ex = (u - .5 * W) / rx, ey = (v - .29 * H) / ry; if (ex * ex + ey * ey > 1) continue;
-      const i = (v * W + u) * 4; d[i + 3] = 255; for (let ch = 0; ch < 3; ch++) d[i + ch] = Math.min(d[i + ch], 232); }
-    x.putImageData(im, 0, 0);
-  }
   return c;
 }
-// 默认身体：红毛衣（白毛边、金扣子），白色的手臂、腿，白手套、白靴子。坐标跟模板一样是 0~1
-function drawDefaultBody(g, W, H, p) {
-  const shape = (f, fill, edge) => { g.beginPath(); f(); g.fillStyle = fill; g.fill(); g.lineWidth = Math.max(1, W * .007); g.strokeStyle = edge; g.stroke(); };
-  const rr = (x0, y0, x1, y1, r) => () => g.roundRect(x0 * W, y0 * H, (x1 - x0) * W, (y1 - y0) * H, r * W);
-  const ell = (cx, cy, rx, ry) => () => g.ellipse(cx * W, cy * H, rx * W, ry * H, 0, 0, Math.PI * 2);
-  const white = (x0, x1) => { const gr = g.createLinearGradient(x0 * W, 0, x1 * W, 0); gr.addColorStop(0, '#fbf7f0'); gr.addColorStop(1, '#e6dccb'); return gr; };
-  const EDGE = '#c4b398';
-  if (p.legL) { shape(rr(.325, .78, .47, .95, .05), white(.325, .47), EDGE); shape(ell(.39, .955, .095, .032), '#fffaf3', EDGE); }
-  if (p.legR) { shape(rr(.53, .78, .675, .95, .05), white(.53, .675), EDGE); shape(ell(.61, .955, .095, .032), '#fffaf3', EDGE); }
-  const arm = (y0, y1) => { const gr = g.createLinearGradient(0, y0 * H, 0, y1 * H); gr.addColorStop(0, '#fbf7f0'); gr.addColorStop(1, '#e2d7c4'); return gr; };
-  if (p.armL) { shape(rr(.06, .515, .34, .585, .035), arm(.515, .585), EDGE); shape(ell(.065, .55, .055, .05), '#fffaf3', EDGE); }
-  if (p.armR) { shape(rr(.66, .515, .94, .585, .035), arm(.515, .585), EDGE); shape(ell(.935, .55, .055, .05), '#fffaf3', EDGE); }
-  if (p.torso) {
-    const gr = g.createLinearGradient(.29 * W, 0, .71 * W, 0); gr.addColorStop(0, '#d8413a'); gr.addColorStop(1, '#a8231f');
-    shape(rr(.295, .5, .705, .83, .07), gr, '#7e1a17');
-    shape(rr(.285, .785, .715, .835, .025), '#fbf6ec', EDGE);
+// 默认身体：形状就是模板轮廓本身（头 + 手臂 + 身体 + 腿），跟照片完全盖住时生成的小人一模一样，不多出手套、靴子。
+// 颜色是偏暖的白色（不能纯白，纯白会被抠图当成背景挖掉）；躯干基本是空的（只有头像）时，躯干换成红毛衣
+function drawDefaultBody(g, W, H, sweater) {
+  const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#f6f1e8'); gr.addColorStop(.5, '#efe8dc'); gr.addColorStop(1, '#e4dacb');
+  g.fillStyle = gr; TEMPLATE.path(g, W, H); g.fill();
+  if (sweater) {
+    const r = g.createLinearGradient(.285 * W, 0, .715 * W, 0); r.addColorStop(0, '#d8413a'); r.addColorStop(1, '#a8231f');
+    g.save(); g.beginPath(); g.roundRect(.285 * W, .49 * H, .43 * W, .34 * H, .06 * W); g.clip(); g.fillStyle = r; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#f6f1e8'; g.fillRect(.28 * W, .79 * H, .44 * W, .05 * H);
     g.fillStyle = '#e6b94f'; for (const y of [.6, .67, .74]) { g.beginPath(); g.arc(.5 * W, y * H, W * .016, 0, Math.PI * 2); g.fill(); }
+    g.restore();
   }
 }
-// 照片没盖到的部位（比如只有一张头像）补上默认身体：只往白色/透明的地方补，照片本身的内容盖在上面。
-// 躯干空着 → 整个身体都补；躯干有（半身照）→ 只补空着的腿；手臂垂下的全身照不会多出两条手臂。
-// overlay = true 时不改 c，返回只有补上部分的画布（对齐时预览用）
 const pxBg = (d, i) => { const mn = Math.min(d[i], d[i + 1], d[i + 2]); return d[i + 3] < 128 || (mn > 236 && Math.max(d[i], d[i + 1], d[i + 2]) - mn < 16); };
-function missingParts(c) {   // 哪些部位照片没盖到（空着的比例超过 65%）
-  const W = c.width, H = c.height, d = c.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, W, H).data, st = Math.max(1, Math.round(W / 150));
-  const cover = (x0, y0, x1, y1) => { let n = 0, k = 0;
-    for (let v = Math.round(y0 * H); v < y1 * H; v += st) for (let u = Math.round(x0 * W); u < x1 * W; u += st) { n++; if (!pxBg(d, (v * W + u) * 4)) k++; }
-    return k / Math.max(1, n); };
-  const torso = cover(.31, .6, .69, .8) < .35;
-  return {torso, armL:torso, armR:torso, legL:torso || cover(.33, .84, .46, .97) < .35, legR:torso || cover(.54, .84, .67, .97) < .35};
+function torsoEmpty(c) {   // 躯干大部分是空的 = 只有头像
+  const W = c.width, H = c.height, d = c.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, W, H).data, st = Math.max(1, Math.round(W / 150)); let n = 0, k = 0;
+  for (let v = Math.round(.6 * H); v < .8 * H; v += st) for (let u = Math.round(.31 * W); u < .69 * W; u += st) { n++; if (!pxBg(d, (v * W + u) * 4)) k++; }
+  return k / Math.max(1, n) < .35;
 }
+// 模板轮廓里，照片没盖到的地方（白色 / 透明）全部补上默认身体：哪怕只差一点手指尖、只盖到半只手、半截腰，剩下的也补齐，不会被截断。
+// 照片本身的内容盖在上面。overlay = true 时不改 c，返回只有补上部分的画布（对齐时预览用）
 function fillBody(c, overlay) {
   const W = c.width, H = c.height, x = c.getContext('2d', {willReadFrequently:true}), im = x.getImageData(0, 0, W, H), d = im.data;
-  const isBg = i => pxBg(d, i), p = missingParts(c);
-  if (!Object.values(p).some(Boolean)) return overlay ? null : c;
-  const b = mk(W, H), g = b.getContext('2d', {willReadFrequently:true}); drawDefaultBody(g, W, H, p);
-  const bd = g.getImageData(0, 0, W, H).data, out = overlay ? new ImageData(W, H) : im, o = out.data;
+  const b = mk(W, H), g = b.getContext('2d', {willReadFrequently:true}); drawDefaultBody(g, W, H, torsoEmpty(c));
+  const bd = g.getImageData(0, 0, W, H).data, out = overlay ? new ImageData(W, H) : im, o = out.data; let n = 0;
   for (let i = 0; i < d.length; i += 4) {
-    const a = bd[i + 3] / 255; if (a < .03 || !isBg(i)) continue;
+    const a = bd[i + 3] / 255; if (a < .03 || !pxBg(d, i)) continue; n++;
     for (let ch = 0; ch < 3; ch++) o[i + ch] = bd[i + ch] * a + 255 * (1 - a);
     o[i + 3] = overlay ? Math.round(a * 255) : 255;
   }
+  if (!n) return overlay ? null : c;
   if (!overlay) { x.putImageData(im, 0, 0); return c; }
   const oc = mk(W, H); oc.getContext('2d').putImageData(out, 0, 0); return oc;
 }
@@ -2745,7 +2727,7 @@ function setupAlign() {
   $('#alHead').onclick = () => { AL.head = !AL.head; $('#alHead').setAttribute('aria-pressed', String(AL.head)); if (AL.head) alHeadFit(); else alAutoFit(); alApply(); };
   $('#alOk').onclick = async () => {
     // 按对齐结果把图画到标准画布（600×800，白底）上，再交给小人生成器；关节直接用模板的
-    if (!AL.head && missingParts(alCompose(150, 200)).torso) AL.head = true;   // 躯干是空的 = 只有头像：圆圈里整块当头，不然白色的地方会把头和身体断开
+    if (!AL.head && torsoEmpty(alCompose(150, 200))) AL.head = true;   // 躯干是空的 = 只有头像：圆圈外面照片的背景不要
     const c = alCompose(600, 800); fillBody(c);   // 照片没盖到的身体、手脚用默认的补上
     $('#align').classList.remove('show'); $('#busy').classList.add('show');
     await new Promise(r => setTimeout(r, 30));
@@ -3180,7 +3162,7 @@ async function init() {
   if (CARD.demo) $('#demoBadge').classList.remove('hidden');
   if (/end/.test(location.hash)) { openCard(); g = END - .01; }
   if (/nomsg/.test(location.hash)) msgShown = true;
-  if (/debug/.test(location.hash)) window.__card = {MSGFX, openMsg, openAlign, setMind, SC, HAND, classifyHand, onGesture, tree, tick:(n, d = 1 / 30) => { FAKE = d; fakeT = fakeT || clock.elapsedTime; for (let i = 0; i < n; i++) loop(); FAKE = 0; }, props, seek:v => { if (!opened) openCard(); g = v; timeScale = 0; }, play:() => { timeScale = 1; }, minis, spawnMini, addUserPhotos, layoutPhotos, photoItems, camera, controls, photos, gifts, pick3D, scenery, clock};
+  if (/debug/.test(location.hash)) window.__card = {MSGFX, openMsg, openAlign, AL, setMind, SC, HAND, classifyHand, onGesture, tree, tick:(n, d = 1 / 30) => { FAKE = d; fakeT = fakeT || clock.elapsedTime; for (let i = 0; i < n; i++) loop(); FAKE = 0; }, props, seek:v => { if (!opened) openCard(); g = v; timeScale = 0; }, play:() => { timeScale = 1; }, minis, spawnMini, addUserPhotos, layoutPhotos, photoItems, camera, controls, photos, gifts, pick3D, scenery, clock};
   renderer.setAnimationLoop(loop);
 }
 function onResize() {
