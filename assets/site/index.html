@@ -234,7 +234,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 <button id="dressBtn" class="hidden">✦ 装扮</button>
 <button id="gestBtn" class="hidden">✋ 手势</button>
 <div id="gCursor"><div class="ring"></div><div class="fill"></div><div class="dot"></div><div class="ripple"></div></div>
-<div id="gBox"><i></i><i></i><i></i><i></i><span>🤏 捏合打开</span></div>
+<div id="gBox"><i></i><i></i><i></i><i></i><span>🤏 捏住查看</span></div>
 <div id="gPanel"><video id="gVideo" playsinline muted></video><canvas id="gCanvas" width="320" height="240"></canvas>
   <div id="gLabel"></div><button id="gClose" aria-label="关闭手势">×</button></div>
 <div id="gGuide" class="overlay" role="dialog" aria-modal="true" aria-label="手势控制">
@@ -243,7 +243,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
     <div class="gRow"><b>✋</b><span><em>张开手掌</em>圣诞树散开成闪光粒子，彩球、照片都飞到四周；张开着左右挥动可以转动场景</span></div>
     <div class="gRow"><b>✊</b><span><em>握拳</em>合拢回圣诞树；照片或祝福打开时，握拳是关掉它</span></div>
     <div class="gRow"><b>☝️</b><span><em>伸出食指</em>屏幕上出现光标，跟着指尖走</span></div>
-    <div class="gRow"><b>🤏</b><span><em>拇指食指捏一下</em>在光标处点一下：看照片、点礼物看祝福</span></div>
+    <div class="gRow"><b>🤏</b><span><em>拇指食指捏住</em>拿起光标处的照片，松开手指放回去；捏一下礼物看祝福</span></div>
     <p class="gTip">需要摄像头和网络（第一次要下载手势模型）。识别全部在你的浏览器里完成，画面不会上传。没有摄像头时，按 E 键或“装扮”里的按钮也能散开 / 合拢。</p>
     <div class="gBtns"><button id="gCancel">取消</button><button id="gStart">打开摄像头</button></div>
   </div>
@@ -2852,7 +2852,7 @@ function updateScatter(t, dt) {
    ✋ 张开手掌：圣诞树散开；张开着左右挥动：转动场景
    ✊ 握拳：合拢回圣诞树（照片/祝福打开时，握拳是关掉它）
    ☝️ 伸出食指：屏幕上出现光标，跟着指尖走
-   🤏 拇指食指捏合：在光标处“点一下”（看照片、点礼物看祝福） */
+   🤏 拇指食指捏合：捏住光标处的照片拿起来看，松开手指放回去；捏礼物看祝福 */
 const HAND = {ptr:{x:0, y:0, on:false}, pinchP:0, hover:-1, on:false, lm:null, cand:'', stable:0, label:'', palmX:null, cur:{x:0, y:0, show:false}, pinchAt:0, lastT:-1};
 const MP_VER = '0.10.14';
 async function startGesture() {
@@ -2890,7 +2890,7 @@ function classifyHand(lm) {
   if (ext[0] && !ext[1] && !ext[2] && !ext[3]) return 'point';
   return 'none';
 }
-const GLABEL = {open:'✋ 张开：散开', fist:'✊ 握拳：合拢', point:'☝️ 光标', pinch:'🤏 点一下', none:'…'};
+const GLABEL = {open:'✋ 张开：散开', fist:'✊ 握拳：合拢', point:'☝️ 光标', pinch:'🤏 捏住', none:'…'};
 // 每帧：把光标、取景框画到屏幕上（真实手势和“模拟手势”里跟着鼠标都用它）
 const _c = new THREE.Vector3();
 function updateGaze() {
@@ -2912,7 +2912,9 @@ function handTick() {
   const v = $('#gVideo'); if (v.readyState < 2 || v.currentTime === HAND.lastT) return; HAND.lastT = v.currentTime;
   let res; try { res = HAND.lmk.detectForVideo(v, performance.now()); } catch (e) { return; }
   const lm = res.landmarks && res.landmarks[0]; drawHand(lm);
-  if (!lm) { HAND.cand = ''; HAND.stable = 0; HAND.palmX = null; $('#gLabel').textContent = '把手举到镜头前'; HAND.ptr.on = false; return; }
+  if (HAND.held && !$('#lightbox').classList.contains('show')) HAND.held = false;   // 已经用别的方式关掉了
+  if (!lm) { if (HAND.held && performance.now() - (HAND.lostAt ||= performance.now()) > 500) releaseHold();   // 手离开镜头半秒：也算松开
+    HAND.cand = ''; HAND.stable = 0; HAND.palmX = null; $('#gLabel').textContent = '把手举到镜头前'; HAND.ptr.on = false; return; }
   const c = classifyHand(lm); if (c === HAND.cand) HAND.stable++; else { HAND.cand = c; HAND.stable = 1; }
   if (HAND.stable >= 3 && c !== HAND.label) { HAND.label = c; onGesture(c); }
   $('#gLabel').textContent = GLABEL[HAND.label] || '…';
@@ -2922,6 +2924,7 @@ function handTick() {
   const cx = (1 - tip.x) * innerWidth, cy = tip.y * innerHeight;
   HAND.cur.x = lerp(HAND.cur.x || cx, cx, .45); HAND.cur.y = lerp(HAND.cur.y || cy, cy, .45);
   HAND.ptr.x = HAND.cur.x; HAND.ptr.y = HAND.cur.y; HAND.ptr.on = true; HAND.pinchP = clamp((1 - pr) / (1 - .33));   // 只要手在镜头里，光标就一直显示
+  if (HAND.held) { HAND.lostAt = 0; if (pr > .5) { if (++HAND.rel >= 3) releaseHold(); } else HAND.rel = 0; }   // 捏着照片时两指分开（连续 3 帧）= 松开，照片放回去
   // 张开手掌左右挥：转动场景
   const px = 1 - lm[9].x;
   if (HAND.label === 'open' && done && controls.enabled !== undefined) {
@@ -2938,9 +2941,10 @@ function onGesture(c) {
   if (c === 'fist') {
     if ($('#lightbox').classList.contains('show')) closeLightbox(); else if ($('#msg').classList.contains('show')) closeMsg(); else setScatter(false);
   }
-  if (c === 'pinch' && performance.now() - HAND.pinchAt > 700) { HAND.pinchAt = performance.now(); gazeClick();
-    if ($('#lightbox').classList.contains('show')) showPhoto(lbIndex + 1); else handClick(HAND.cur.x, HAND.cur.y); }   // 照片开着时再捏一下 = 下一张
+  if (c === 'pinch' && !$('#lightbox').classList.contains('show') && performance.now() - HAND.pinchAt > 700) { HAND.pinchAt = performance.now(); gazeClick();
+    if (handClick(HAND.cur.x, HAND.cur.y) === 'photo') { HAND.held = true; HAND.rel = 0; HAND.lostAt = 0; } }   // 捏住照片 = 拿起来看，松开手指就放回去
 }
+function releaseHold() { HAND.held = false; HAND.rel = 0; HAND.lostAt = 0; closeLightbox(); }
 // 光标下面（或者 110 像素以内最近的）那张照片；没有就返回 -1
 function photoAt(x, y) {
   if (!done || document.querySelector('.overlay.show')) return -1;
@@ -2965,7 +2969,7 @@ function handClick(x, y) {
   const el = document.elementFromPoint(x, y);
   if (el && el !== renderer.domElement && el.closest('button')) { el.closest('button').click(); return; }
   if (!done || document.querySelector('.overlay.show')) return;
-  const i = photoAt(x, y); if (i >= 0) { openLightbox(i); return; }
+  const i = photoAt(x, y); if (i >= 0) { openLightbox(i, true); return 'photo'; }
   const o = pick3D({clientX:x, clientY:y}); if (o && o.userData.gift) openMsg();
 }
 function drawHand(lm) {
