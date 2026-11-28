@@ -16,7 +16,7 @@ description: 3D 圣诞贺卡 —— 给某个人做一张能在浏览器里打�
 ├── index.html  mini.js  vendor/    网页（new_card.py 复制，不用改）
 ├── card.json                       贺卡的全部内容（格式见 references/card-format.md）
 ├── card.backup.json                网页“保存到贺卡”前自动备份的上一版
-├── photos/                         挂在树上的照片
+├── photos/                         挂在树上的照片（photos/thumbs/ 是自动生成的缩略图）
 ├── mini/                           吉祥物图片（santa.jpg 是内置的圣诞老人）
 ├── music/                          背景音乐（bgm.mp3 是默认的那首）
 ├── cover.png                       可选：AI 照片拼贴图（见 references/cover-art.md）
@@ -96,7 +96,7 @@ python3 $S/scripts/serve.py --project ~/圣诞贺卡        # 输出 URL http://
 | 保存失败 | 把网页提示原样告诉用户；常见是 `serve.py` 已经停了，重新运行它再点保存 |
 | 发布后看到的是旧内容 | 网页里没点保存，或保存后没重新生成副本、重新发布 |
 | 网页一直是示例照片 | `card.json` 的 `photos` 为空，或照片文件不在项目里；用 `new_card.py --photos` 补上 |
-| 3D 不出现 / 很卡 | 浏览器太旧或关了硬件加速；换新版 Chrome / Safari。手机上照片太多会卡，控制在几十张 |
+| 3D 不出现 / 很卡 | 浏览器太旧或关了硬件加速；换新版 Chrome / Safari。树上的照片用的是缩略图（点开才加载原图），几十张没问题；上百张时手机上会慢，建议少放一些 |
 | 手势没反应 | 要摄像头权限和网络（第一次下载识别模型），用户在浏览器里允许；不影响其他功能 |
 | HEIC 照片被跳过 | 非 macOS 不能自动转换：请用户在相册里导出为 JPEG |
 | `BUDGET over` / `OVER_LIMIT` | 按 publishing.md 换到上限更大的平台，或少放几张照片、去掉音乐 |

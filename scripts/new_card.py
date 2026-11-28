@@ -16,7 +16,7 @@
 
 输出（每行一个大写标签开头）：PROJECT / CARD <字段> / PHOTO <路径> / SKIP <原因> / MUSIC / COVER / DONE / ERROR
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys
+import argparse, hashlib, json, os, re, shutil, subprocess, sys
 
 S = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(S, 'assets', 'site')
@@ -95,6 +95,40 @@ def add_photos(dst, card, paths):
         say('PHOTO', out)
 
 
+THUMB = 480   # 树上照片用的小图：短边 480（网页只在点开看大图时才加载原图）
+
+
+def make_thumbs(dst, card):
+    """macOS 上用系统自带 sips 给没有缩略图的照片生成 photos/thumbs/*.jpg，写进 card.json 的 thumb。
+    其他系统跳过：网页会自己在内存里缩小，只是打开时要先下载原图。"""
+    if sys.platform != 'darwin' or not shutil.which('sips'):
+        return 0
+    made = 0
+    for p in card['photos']:
+        th = p.get('thumb')
+        if th and os.path.isfile(os.path.join(dst, th)):
+            continue
+        src = os.path.join(dst, p['src'])
+        if not os.path.isfile(src):
+            continue
+        stem = os.path.splitext(p['src'])[0]
+        stem = stem[len('photos/'):] if stem.startswith('photos/') else stem
+        rel = 'photos/thumbs/' + stem.replace('/', '_') + '.jpg'
+        os.makedirs(os.path.join(dst, 'photos', 'thumbs'), exist_ok=True)
+        try:
+            r = subprocess.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', src], capture_output=True, text=True, timeout=30)
+            w, h = (int(v) for v in re.findall(r'pixel(?:Width|Height):\s*(\d+)', r.stdout)[:2])
+            side = max(w, h) if min(w, h) <= THUMB else -(-THUMB * max(w, h) // min(w, h))
+            ok = subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', '-Z', str(side), src,
+                                 '--out', os.path.join(dst, rel)], capture_output=True, timeout=120).returncode == 0
+        except Exception:  # noqa: BLE001
+            ok = False
+        if ok and os.path.isfile(os.path.join(dst, rel)):
+            p['thumb'] = rel
+            made += 1
+    return made
+
+
 def main():
     ap = argparse.ArgumentParser(description='新建或更新 3D 圣诞贺卡项目')
     ap.add_argument('--dir', required=True, help='项目文件夹，例如 ~/圣诞贺卡')
@@ -145,6 +179,9 @@ def main():
             say('SKIP', a.cover, '不是能用的图片')
         else:
             out = 'cover' + ('.jpg' if ext == '.jpeg' else ext); shutil.copy2(src, os.path.join(dst, out)); card['cover'] = out; say('COVER', out)
+    if card['photos']:
+        n = make_thumbs(dst, card)
+        if n: say('THUMBS', n, '张照片生成了缩略图（树上用小图，点开才加载原图）')
 
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:

@@ -59,7 +59,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 #lbFrame{background:#fbf8f1;padding:14px 14px 0;box-shadow:0 30px 80px rgba(0,0,0,.6);border-radius:3px;max-width:min(92vw,760px);
   transform:scale(.94);transition:transform .45s cubic-bezier(.2,.9,.3,1.2)}
 #lightbox.show #lbFrame{transform:none}
-#lbImg{display:block;max-width:100%;max-height:68vh;margin:0 auto;object-fit:contain}
+#lbImg{display:block;max-width:100%;max-height:68vh;margin:0 auto;object-fit:contain;transition:opacity .3s}
+#lbImg.loading{opacity:.15}
 #lbCap{font-family:var(--kai);color:#3b2a1a;font-size:19px;text-align:center;padding:14px 10px 16px;min-height:22px;line-height:1.6}
 #lbCount{font-size:13px;letter-spacing:.2em;color:#f1d98a;opacity:.8}
 .nav{position:fixed;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,.1);
@@ -381,6 +382,22 @@ function loadImage(src) {
     im.decoding = 'async'; im.onload = () => fin(im); im.onerror = () => fin(null);
     setTimeout(() => fin(null), 20000); im.src = src;
   });
+}
+// 照片性能：挂在树上、飘在光球里的只用小图（居中裁成正方形，拍立得本来就只显示中间这一块）；原图只在点开看大图时才加载
+const THUMB = 480;
+function thumbOf(img) {   // 原图画成小图后就不再保留，浏览器可以回收原图占的内存
+  if (!img) return null;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, s = Math.min(iw, ih), n = Math.max(1, Math.round(Math.min(s, THUMB))), c = mk(n, n);
+  c.getContext('2d').drawImage(img, (iw - s) / 2, (ih - s) / 2, s, s, 0, 0, n, n); return c;
+}
+const thumbURL = it => (typeof it.thumb === 'string' && it.thumb) || (it.thumbURL ||= it.img?.toDataURL ? it.img.toDataURL('image/jpeg', .8) : it.src);
+async function loadThumbs(list, lanes = 4) {   // 同时最多解码 4 张；有缩略图文件（card.json 的 thumb）就只下载缩略图
+  const out = new Array(list.length); let next = 0;
+  const lane = async () => { while (next < list.length) { const i = next++, p = list[i];
+    let im = typeof p.thumb === 'string' && p.thumb ? await loadImage(p.thumb) : null; if (!im) { delete p.thumb; im = await loadImage(p.src); }
+    out[i] = thumbOf(im); } };
+  await Promise.all(Array.from({length:Math.min(lanes, list.length)}, lane));
+  return out;
 }
 
 /* ================= 画布贴图 ================= */
@@ -1357,7 +1374,7 @@ async function buildPhotos(grp) {
   if (!list.length) {
     const n = (location.hash.match(/many(\d+)/) || [])[1] | 0 || 12;
     imgs = Array.from({length:n}, (_, i) => demoPhoto(i)); list = imgs.map(c => ({src:c.toDataURL('image/jpeg', .85), demo:true}));
-  } else imgs = await Promise.all(list.map(p => loadImage(p.src)));
+  } else imgs = await loadThumbs(list);
   const items = list.map((p, i) => ({...p, img:imgs[i]})).filter(p => p.img);
   if (CARD.coverImg) items.unshift({src:CARD.cover, img:CARD.coverImg, cover:true});   // AI 照片拼贴图：挂在树上第一张
   items.forEach((it, i) => { it.d = 6.0 + SH + i * (1.9 / items.length); it.key = it.cover ? 'cover' : it.demo ? 'demo:' + i : 'card:' + it.src; photoItems.push(it); });
@@ -1428,7 +1445,7 @@ async function addUserPhotos(files) {
   if (photoItems.some(it => it.demo)) { const keep = photoItems.filter(it => !it.demo); photoItems.length = 0; photoItems.push(...keep); }   // 第一次加照片：把示例照片换掉
   const t0 = Math.max(g, 6 + SH);
   for (const [k, c] of imgs.entries()) {
-    const src = c.toDataURL('image/jpeg', .88), id = 'p' + Date.now() + k, it = {src, img:c, user:true, d:t0 + .15 + k * .22, id, key:id};
+    const src = c.toDataURL('image/jpeg', .88), id = 'p' + Date.now() + k, it = {src, img:thumbOf(c), user:true, d:t0 + .15 + k * .22, id, key:id};
     photoItems.push(it); store.put({id:it.id, kind:'photo', src});
   }
   layoutPhotos(); $('#demoBadge').classList.add('hidden');
@@ -2406,7 +2423,7 @@ function openLightbox(i, byHand) {
 }
 function showPhoto(i) {
   if (!photos.length) return; lbIndex = (i + photos.length) % photos.length; const p = photos[lbIndex];
-  $('#lbImg').src = p.src; $('#lbCap').textContent = ''; $('#lbCount').textContent = `${lbIndex + 1} / ${photos.length}`;
+  const lb = $('#lbImg'); lb.classList.add('loading'); lb.onload = lb.onerror = () => lb.classList.remove('loading'); lb.src = p.src; $('#lbCap').textContent = ''; $('#lbCount').textContent = `${lbIndex + 1} / ${photos.length}`;
   const many = photos.length > 1; $('#lbPrev').style.display = $('#lbNext').style.display = many ? '' : 'none';
 }
 function closeLightbox() { if (!$('#lightbox').classList.contains('show')) return; $('#lightbox').classList.remove('show'); if (done) controls.enabled = true; }
@@ -2499,7 +2516,7 @@ function renderManage() {
     const x = document.createElement('button'); x.className = 'mgDel'; x.textContent = '×'; x.setAttribute('aria-label', '删除'); x.onclick = onDel; d.append(x); return d; };
   const addTile = (fn) => { const b = document.createElement('button'); b.className = 'mgAdd'; b.textContent = '+'; b.setAttribute('aria-label', '添加'); b.onclick = fn; return b; };
   const ph = $('#mgPhotos'), mi = $('#mgMinis'); ph.textContent = ''; mi.textContent = '';
-  photoItems.forEach(it => ph.append(tile(it.src, it.user ? '' : it.demo ? '示例' : '贺卡自带', () => deletePhoto(it))));
+  photoItems.forEach(it => ph.append(tile(thumbURL(it), it.user ? '' : it.demo ? '示例' : '贺卡自带', () => deletePhoto(it))));
   ph.append(addTile(() => $('#photoInput').click()));
   minis.forEach(m => mi.append(tile(m.thumb, m.id ? '' : '贺卡自带', () => deleteMini(m))));
   if (!minis.length) { const e = document.createElement('div'); e.className = 'mgEmpty'; e.textContent = '还没有吉祥物'; mi.append(e); }
@@ -2510,7 +2527,7 @@ function renderManage() {
 function openPick() {
   $('#dressPanel').classList.remove('show'); const gr = $('#pkGrid'); gr.textContent = '';
   photoItems.forEach(it => { const d = document.createElement('button'); d.className = 'mgItem'; d.setAttribute('aria-label', '用这张做吉祥物');
-    const im = document.createElement('img'); im.src = it.src; im.alt = ''; im.loading = 'lazy'; d.append(im);
+    const im = document.createElement('img'); im.src = thumbURL(it); im.alt = ''; im.loading = 'lazy'; d.append(im);
     d.onclick = () => { $('#pick').classList.remove('show'); openAlign(it.src); }; gr.append(d); });
   if (!photoItems.length) { const e = document.createElement('div'); e.className = 'mgEmpty'; e.textContent = '树上还没有照片，可以直接从相册上传'; gr.append(e); }
   $('#pick').classList.add('show');
@@ -2526,7 +2543,8 @@ async function saveToCard() {
   $('#dressPanel').classList.remove('show'); const busy = $('#busy'), old = busy.textContent; busy.textContent = '正在保存到贺卡…'; busy.classList.add('show');
   try {
     const payload = {card:{title:CARD.title, to:CARD.to, from:CARD.from, message:CARD.message, date:CARD.date}};
-    payload.photos = photoItems.filter(it => !it.cover && !it.demo).map(it => it.user ? {data:it.src, caption:it.caption || ''} : {src:it.src, caption:it.caption || ''});
+    const th = it => it.thumb || (it.img?.toDataURL ? it.img.toDataURL('image/jpeg', .82) : undefined);   // 缩略图一起存，打开贺卡时就不用先下载原图
+    payload.photos = photoItems.filter(it => !it.cover && !it.demo).map(it => it.user ? {data:it.src, thumb:th(it), caption:it.caption || ''} : {src:it.src, thumb:th(it), caption:it.caption || ''});
     if (CARD.coverImg) payload.cover = photoItems.some(it => it.cover) ? CARD.cover : '';   // 封面图真的被删了才清掉；图片文件还没放进来时不动它
     payload.mini = minis.some(m => m.key === 'cardmini') ? CARD.mini : '';
     payload.minis = minis.filter(m => m.key !== 'cardmini').map(m => m.id ? {data:m.thumb} : {src:m.key.replace(/^cardmini:/, '')});
@@ -2575,7 +2593,7 @@ async function restoreSaved() {   // 把之前在这个浏览器里加过的照�
   const ph = all.filter(o => o.kind === 'photo');
   if (ph.length) {
     if (photoItems.every(it => it.demo)) photoItems.length = 0;
-    const imgs = await Promise.all(ph.map(o => loadImage(o.src)));
+    const imgs = await loadThumbs(ph);
     ph.forEach((o, i) => { if (imgs[i]) photoItems.push({src:o.src, img:imgs[i], user:true, id:o.id, key:o.id, d:7.0 + SH + i * (1 / ph.length)}); });
     layoutPhotos(); $('#demoBadge').classList.add('hidden');
   }
@@ -3046,7 +3064,7 @@ async function init() {
   const fill = new THREE.DirectionalLight('#9fb4ff', .35); fill.position.set(-7, 5, -5); scene.add(fill);
   hoverLight = new THREE.PointLight('#fff1d0', 12, 30, 1.6); hoverLight.position.set(3, 6, 3); scene.add(hoverLight);
 
-  if (CARD.cover) CARD.coverImg = await loadImage(CARD.cover);
+  if (CARD.cover) CARD.coverImg = thumbOf(await loadImage(CARD.cover));
   world = new THREE.Group(); scene.add(world);
   world.add(buildCard(), buildTree(), buildGifts()); world.add(dustPts);   // 粉尘不跟着树缩放
   await buildPhotos(world);

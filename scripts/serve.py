@@ -131,11 +131,27 @@ def save(root, data):
         cap = str((p or {}).get('caption') or '')[:200]
         if p.get('data'):
             raw, ext = decode(p['data'], 'image')
-            photos.append({'src': write('photos', f'u{stamp}_{i:03d}{ext}', raw), 'caption': cap})
+            item = {'src': write('photos', f'u{stamp}_{i:03d}{ext}', raw), 'caption': cap}
         else:
             rel = safe_rel(root, p.get('src'))
+            if not rel:
+                continue
+            item = {'src': rel, 'caption': cap}
+        # 缩略图：树上用的小图（网页生成好发过来），文件名跟着原图走
+        th = p.get('thumb')
+        if isinstance(th, str) and th.startswith('data:'):
+            try:
+                raw, ext = decode(th, 'image')
+                stem = os.path.splitext(item['src'])[0]
+                stem = stem[len('photos/'):] if stem.startswith('photos/') else stem
+                item['thumb'] = write('photos/thumbs', stem.replace('/', '_') + ext, raw)
+            except ValueError:
+                pass
+        elif isinstance(th, str) and th:
+            rel = safe_rel(root, th)
             if rel:
-                photos.append({'src': rel, 'caption': cap})
+                item['thumb'] = rel
+        photos.append(item)
     card['photos'] = photos
     if 'cover' in data:   # 封面拼贴图被删掉时为空
         card['cover'] = safe_rel(root, data.get('cover')) or ''

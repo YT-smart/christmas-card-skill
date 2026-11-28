@@ -213,7 +213,26 @@ def main():
     for p in card.get('photos') or []:
         src = p.get('src') if isinstance(p, dict) else p
         rel = ok(src)
-        if rel: put(rel); photos.append({'src': rel, 'caption': (p.get('caption') if isinstance(p, dict) else '') or ''})
+        if not rel: continue
+        put(rel); item = {'src': rel, 'caption': (p.get('caption') if isinstance(p, dict) else '') or ''}
+        th = p.get('thumb') if isinstance(p, dict) else None
+        th = ok(th) if th else None
+        if not th and can_resize():   # 没有缩略图：在副本里补一张（短边 480），对方打开时先只下载小图
+            stem = os.path.splitext(rel)[0]; stem = stem[len('photos/'):] if stem.startswith('photos/') else stem
+            th = 'photos/thumbs/' + stem.replace('/', '_') + '.jpg'; dst = os.path.join(out, th)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            wh = image_size(os.path.join(project, rel))
+            side = (max(wh) if min(wh) <= 480 else -(-480 * max(wh) // min(wh))) if wh else 640
+            try:
+                subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', '-Z', str(side), os.path.join(project, rel), '--out', dst],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+                data, rm = strip_meta(open(dst, 'rb').read(), '.jpg'); open(dst, 'wb').write(data); stripped += rm
+                item['thumb'] = th
+            except Exception:
+                pass
+        elif th:
+            put(th); item['thumb'] = th
+        photos.append(item)
     card['photos'] = photos
     for k in ('cover', 'mini'):
         if k in card:
@@ -252,6 +271,7 @@ def main():
             n = 0
             for dst in images:
                 if '/photos/' not in dst.replace(os.sep, '/') and not os.path.basename(dst).startswith('cover'): continue
+                if '/photos/thumbs/' in dst.replace(os.sep, '/'): continue   # 缩略图本来就很小
                 tmp = dst + '.tmp' + os.path.splitext(dst)[1]
                 if resize(dst, tmp, side, q):
                     data, _ = strip_meta(open(tmp, 'rb').read(), os.path.splitext(dst)[1].lower()); open(dst, 'wb').write(data); os.remove(tmp); n += 1
